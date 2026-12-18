@@ -48,7 +48,11 @@ def evaluate_board(board):
         piece = board.piece_at(square)
         if piece:
             value = PIECE_VALUES.get(piece.symbol().upper(), 0)
-            position_value = PIECE_SQUARE_TABLES.get(piece.symbol().upper(), [0] * 64)[square]
+            # Tables are written from White's view, rank 8 first, so flip the
+            # index for White and use it directly for Black (mirror image).
+            table = PIECE_SQUARE_TABLES.get(piece.symbol().upper(), [0] * 64)
+            index = chess.square_mirror(square) if piece.color == chess.WHITE else square
+            position_value = table[index]
             evaluation += value if piece.color == chess.WHITE else -value
             evaluation += position_value if piece.color == chess.WHITE else -position_value
 
@@ -125,9 +129,9 @@ def get_best_move(board, difficulty):
     """Get the best move for the AI based on difficulty."""
     depth_map = {
         "Beginner": 2,
-        "Intermediate": 4,
-        "Expert": 6
+        "Intermediate": 3,
+        "Expert": 4
     }
-    search_depth = depth_map.get(difficulty, 4)  # Default to intermediate depth
+    search_depth = depth_map.get(difficulty, 3)  # Default to intermediate depth
     _, best_move = minimax(board, search_depth, -float('inf'), float('inf'), board.turn)
     return best_move if best_move else random.choice(list(board.legal_moves))

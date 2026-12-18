@@ -3,6 +3,8 @@ from tkinter import messagebox
 import chess
 import time
 
+from minimax_ai import get_best_move
+
 
 class ChessApp:
     def __init__(self, root):
@@ -15,7 +17,7 @@ class ChessApp:
         # Game variables
         self.board = chess.Board()
         self.selected_square = None
-        self.ai_difficulty = None
+        self.ai_difficulty = "Intermediate"
         self.player_color = chess.WHITE
         self.highlighted_squares = []
         self.last_move_squares = []
@@ -34,7 +36,7 @@ class ChessApp:
         """Choose time control and difficulty level."""
         setup_window = tk.Toplevel(self.root)
         setup_window.title("Game Setup")
-        setup_window.geometry("300x300")
+        setup_window.geometry("300x420")
 
         tk.Label(setup_window, text="Select Time Control:", font=("Arial", 14)).pack(pady=10)
 
@@ -45,6 +47,18 @@ class ChessApp:
                 text=time_format,
                 variable=self.time_control,
                 value=time_format.split(" ")[0],
+                font=("Arial", 12),
+            ).pack(anchor="w", padx=10)
+
+        tk.Label(setup_window, text="Select AI Difficulty:", font=("Arial", 14)).pack(pady=10)
+
+        self.difficulty_var = tk.StringVar(value="Intermediate")
+        for level in ["Beginner", "Intermediate", "Expert"]:
+            tk.Radiobutton(
+                setup_window,
+                text=level,
+                variable=self.difficulty_var,
+                value=level,
                 font=("Arial", 12),
             ).pack(anchor="w", padx=10)
 
@@ -64,6 +78,7 @@ class ChessApp:
         else:
             self.white_time = self.black_time = 1800
 
+        self.ai_difficulty = self.difficulty_var.get()
         self.start_time = time.time()
         window.destroy()
         self.new_game()
@@ -125,6 +140,8 @@ class ChessApp:
 
     def update_timer(self):
         """Update the timer for the current player."""
+        if self.start_time is None:
+            return
         elapsed = time.time() - self.start_time
 
         if self.board.turn == chess.WHITE:
@@ -150,29 +167,58 @@ class ChessApp:
 
     def on_square_click(self, row, col):
         """Handle piece selection and move execution."""
+        if self.board.is_game_over() or self.board.turn != self.player_color:
+            return
         self.update_timer()
         square = chess.square(col, 7 - row)
+        piece = self.board.piece_at(square)
 
-        if self.selected_square is not None:
-            move = chess.Move(self.selected_square, square)
-            if move in self.board.legal_moves:
-                self.board.push(move)
-                self.last_move_squares = [move.from_square, move.to_square]
-                self.move_history.append(self.board.san(move))
-                self.selected_square = None
-                self.update_board()
-
-                if self.board.is_checkmate():
-                    self.end_game("Checkmate! Player wins!")
-                elif self.board.is_stalemate():
-                    self.end_game("Stalemate!")
-                else:
-                    self.make_ai_move()
-            else:
-                messagebox.showerror("Invalid Move", "This move would put your king in check.")
-        elif self.board.piece_at(square) and self.board.piece_at(square).color == self.board.turn:
+        # Clicking one of your own pieces (re)selects it
+        if piece and piece.color == self.player_color:
             self.selected_square = square
             self.highlight_legal_moves(square)
+            return
+
+        if self.selected_square is None:
+            return
+
+        move = chess.Move(self.selected_square, square)
+        # Pawn reaching the last rank promotes to a queen
+        moving = self.board.piece_at(self.selected_square)
+        if moving and moving.piece_type == chess.PAWN and chess.square_rank(square) in (0, 7):
+            move = chess.Move(self.selected_square, square, promotion=chess.QUEEN)
+
+        if move in self.board.legal_moves:
+            self.play_move(move)
+            if not self.check_game_over():
+                self.status_label.config(text="AI is thinking...")
+                # Let the board redraw before the search starts
+                self.root.after(50, self.make_ai_move)
+        else:
+            messagebox.showerror("Invalid Move", "That move is not legal.")
+            self.selected_square = None
+            self.highlighted_squares = []
+            self.update_board()
+
+    def play_move(self, move):
+        """Push a move and refresh the board."""
+        self.move_history.append(self.board.san(move))
+        self.board.push(move)
+        self.last_move_squares = [move.from_square, move.to_square]
+        self.selected_square = None
+        self.highlighted_squares = []
+        self.update_board()
+
+    def check_game_over(self):
+        """Show the result if the game has ended. Returns True when it has."""
+        if not self.board.is_game_over():
+            return False
+        if self.board.is_checkmate():
+            winner = "Player" if self.board.turn != self.player_color else "AI"
+            self.end_game(f"Checkmate! {winner} wins!")
+        else:
+            self.end_game("Draw!")
+        return True
 
     def highlight_legal_moves(self, square):
         """Highlight legal moves for the selected piece."""
@@ -182,12 +228,12 @@ class ChessApp:
         self.update_board()
 
     def make_ai_move(self):
-        """AI makes a move."""
-        move = next(iter(self.board.legal_moves))  # Placeholder for AI logic
-        self.board.push(move)
-        self.last_move_squares = [move.from_square, move.to_square]
-        self.move_history.append(self.board.san(move))
-        self.update_board()
+        """AI makes a move using minimax search with alpha-beta pruning."""
+        move = get_best_move(self.board, self.ai_difficulty)
+        self.play_move(move)
+        self.update_timer()
+        if not self.check_game_over():
+            self.status_label.config(text="Your Turn: White")
 
     def update_board(self):
         """Refresh the chessboard."""
@@ -198,6 +244,8 @@ class ChessApp:
                 color = "#DDB88C" if (row + col) % 2 == 0 else "#A66D4F"
                 if chess.square(col, 7 - row) in self.last_move_squares:
                     color = "#00FF00"
+                elif chess.square(col, 7 - row) in self.highlighted_squares:
+                    color = "#F5E663"
                 square.config(bg=color)
 
                 piece = self.board.piece_at(chess.square(col, 7 - row))
@@ -225,6 +273,9 @@ class ChessApp:
         """Start a new game."""
         self.board.reset()
         self.move_history.clear()
+        self.selected_square = None
+        self.highlighted_squares = []
+        self.status_label.config(text="Your Turn: White")
         self.last_move_squares = []
         self.start_time = time.time()
         self.update_board()
